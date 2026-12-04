@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(webView)
         // Troque pela URL do seu acesso.html na Netlify ou por file:///android_asset/acesso.html
-        webView.loadUrl("https://SEU-SITE.netlify.app/acesso.html")
+        webView.loadUrl("https://locladesk-app.netlify.app/acesso.html")
     }
 
     fun setRemoteFullscreen(enable: Boolean) {
