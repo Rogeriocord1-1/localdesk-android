@@ -1,93 +1,115 @@
-package com.localdesk.mobile
+package com.localdesk.app
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.os.Bundle
-import android.webkit.PermissionRequest
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
-    private var pendingPermissionRequest: PermissionRequest? = null
-    private val targetUrl = "https://locladesk-app.netlify.app//mobile.html"
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        ensureAudioPermission()
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
 
-        webView = WebView(this)
-        setContentView(webView)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            webViewClient = WebViewClient()
+            addJavascriptInterface(LocalDeskBridge(), "LocalDeskBridge")
 
-        val settings = webView.settings
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.mediaPlaybackRequiresUserGesture = false
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
-
-        webView.webViewClient = WebViewClient()
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                runOnUiThread {
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
-                        == PackageManager.PERMISSION_GRANTED
-                    ) {
-                        request?.grant(request.resources)
-                    } else {
-                        pendingPermissionRequest = request
-                        ActivityCompat.requestPermissions(
-                            this@MainActivity,
-                            arrayOf(Manifest.permission.RECORD_AUDIO),
-                            101
-                        )
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (customView != null || view == null) {
+                        callback?.onCustomViewHidden()
+                        return
                     }
+                    customView = view
+                    customViewCallback = callback
+
+                    val decorView = window.decorView as FrameLayout
+                    decorView.addView(
+                        customView,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    setRemoteFullscreen(true)
+                }
+
+                override fun onHideCustomView() {
+                    val current = customView ?: return
+                    val decorView = window.decorView as FrameLayout
+                    decorView.removeView(current)
+                    customView = null
+                    customViewCallback?.onCustomViewHidden()
+                    customViewCallback = null
+                    setRemoteFullscreen(false)
                 }
             }
         }
 
-        webView.loadUrl(targetUrl)
+        setContentView(webView)
+        // Troque pela URL do seu acesso.html na Netlify ou por file:///android_asset/acesso.html
+        webView.loadUrl("https://SEU-SITE.netlify.app/acesso.html")
     }
 
-    private fun ensureAudioPermission() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+    fun setRemoteFullscreen(enable: Boolean) {
+        requestedOrientation = if (enable) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enable) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('native-fullscreen', { detail: { active: $enable } }));",
+            null
+        )
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 101) {
-            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-            if (granted) {
-                pendingPermissionRequest?.grant(pendingPermissionRequest?.resources)
-            } else {
-                pendingPermissionRequest?.deny()
+    inner class LocalDeskBridge {
+        @JavascriptInterface
+        fun setFullscreen(enable: Boolean) {
+            runOnUiThread {
+                setRemoteFullscreen(enable)
             }
-            pendingPermissionRequest = null
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) {
+        if (customView != null) {
+            webView.webChromeClient?.onHideCustomView()
+            return
+        }
+        if (webView.canGoBack()) {
             webView.goBack()
         } else {
             @Suppress("DEPRECATION")
